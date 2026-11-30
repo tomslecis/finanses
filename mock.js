@@ -34,8 +34,8 @@ window.MockAPI = (() => {
       tx(`${m1}-06`, 'Īre', 450, 'Mājoklis un komunālie'),
     ],
     plans: [
-      { id: 'pl1', month: m0, type: 'income', name: 'Alga', amount: 2400 },
-      { id: 'pl2', month: m0, type: 'expense', name: 'Īre', amount: 450 },
+      { id: 'pl1', month: m1, type: 'income', name: 'Alga', amount: 2400, monthly: true, until: '' },
+      { id: 'pl2', month: m1, type: 'expense', name: 'Īre', amount: 450, monthly: true, until: '' },
       { id: 'pl3', month: m0, type: 'expense', name: 'Pārtika', amount: 400 },
     ],
     savings: {
@@ -80,7 +80,7 @@ window.MockAPI = (() => {
       state.savings.snapshots[body.month] = v; return {};
     }
     if (key === 'PUT plans') {
-      state.plans = state.plans.filter(p => p.month !== body.month).concat(body.items.map(p => ({ ...p, id: p.id || uid(), month: body.month, amount: Math.max(0, round(p.amount)) })));
+      state.plans = window.mergePlans(state.plans, body.month, body.items); // shared with app.js
       return {};
     }
     if (key === 'PUT settings') { Object.assign(state.settings, body); return {}; }

@@ -267,15 +267,27 @@ textarea:focus { border-color: var(--accent); background: var(--card); }
 .cat-del { opacity: 0; transition: opacity .15s; }
 .cat-item:hover .cat-del, .cat-del:focus-visible { opacity: 1; }
 
-/* Plan */
+/* Plan: ↻ items repeat every month (indigo), the rest are for one month only */
+:root { --rep: #5856D6; } html[data-theme="dark"] { --rep: #7D7AFF; }
+@media (prefers-color-scheme: dark) and (min-width: 861px) { html:not([data-theme]) { --rep: #7D7AFF; } }
 .plan-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.plan-split { margin-top: 2px; } .plan-split .rep, .plan-ghead .num { font-variant-numeric: tabular-nums; } .plan-split .rep { color: var(--rep); }
 .plan-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; margin: 16px 0; }
 .plan-cols > .card { margin: 0; }
-.plan-list { margin: 8px 0 12px; }
-.plan-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 24px; gap: 10px; align-items: center; padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.plan-group { margin-top: 14px; padding: 4px 12px 8px; border-radius: 14px; background: var(--fill); }
+.plan-group.rep { background: color-mix(in srgb, var(--rep) 9%, transparent); }
+.plan-ghead { display: flex; justify-content: space-between; align-items: center; padding: 8px 0 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.plan-group.rep .plan-ghead { color: var(--rep); }
+.plan-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto 24px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.plan-row:last-of-type { border-bottom: 0; }
 .plan-row .pn { font-size: 15px; font-weight: 500; min-width: 0; }
-.plan-row .pa { width: 92px; text-align: right; font-weight: 600; background: var(--fill); margin: 0; padding: 6px 10px; }
-.plan-empty { padding: 14px 4px; }
+.plan-row .pa { width: 92px; text-align: right; font-weight: 600; background: var(--card); margin: 0; padding: 6px 10px; }
+.plan-rep { width: 26px; height: 26px; border-radius: 50%; border: 0; background: transparent; color: var(--muted); font-size: 15px; cursor: pointer; opacity: .5; transition: opacity .15s, background .15s, color .15s; }
+.plan-rep:hover { opacity: 1; }
+.plan-row.rep .plan-rep { background: var(--rep); color: #fff; opacity: 1; }
+.plan-add { border: 0; background: transparent; color: var(--accent); font: inherit; font-size: 14px; font-weight: 500; padding: 8px 0 2px; cursor: pointer; }
+.plan-group.rep .plan-add { color: var(--rep); }
+.plan-empty { padding: 8px 0; }
 .plan-del { opacity: 0; transition: opacity .15s; }
 .plan-row:hover .plan-del, .plan-del:focus-visible { opacity: 1; }
 

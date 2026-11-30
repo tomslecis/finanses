@@ -172,8 +172,7 @@ function applyLocal(st, method, url, b = {}) {
       if (Array.isArray(b.assetTypes)) st.savings.assetTypes = b.assetTypes.map(String).filter(Boolean);
       return st;
     case 'PUT plans':
-      st.plans = (st.plans || []).filter(p => p.month !== b.month).concat((b.items || []).map(p => ({ id: p.id || (p.id = newId()), month: b.month,
-        type: p.type === 'income' ? 'income' : 'expense', name: String(p.name || '').trim().slice(0, 80), amount: Math.max(0, round2(p.amount)) })));
+      st.plans = mergePlans(st.plans || [], b.month, b.items || []);
       return st;
     case 'PUT savings/snapshot': {
       const values = {};
@@ -765,40 +764,70 @@ const saveBudget = (extra = {}) => {
 };
 
 // ---------- Plan (planned income / spending per month, not linked to real transactions) ----------
-const planItems = m => (S.plans || []).filter(p => p.month === m);
-const prevPlanMonth = m => [...new Set((S.plans || []).map(p => p.month))].filter(k => k < m).sort().pop();
+// Monthly items are stored once: from their start month (month) until `until` (empty = no end). One-offs belong to one month.
+const planShows = (p, m) => (p.monthly ? p.month <= m && (!p.until || p.until >= m) : p.month === m);
+const planItems = m => (S.plans || []).filter(p => planShows(p, m));
+const prevPlanMonth = m => [...new Set((S.plans || []).filter(p => !p.monthly).map(p => p.month))].filter(k => k < m).sort().pop();
+// Saves what one month shows. Editing a monthly item changes it in every month; removing it (or making it one-off) ends it from this month on.
+function mergePlans(plans, m, items) {
+  const clean = p => ({ type: p.type === 'income' ? 'income' : 'expense', name: String(p.name || '').trim().slice(0, 80), amount: Math.max(0, round2(p.amount)) });
+  const byId = Object.fromEntries(plans.map(p => [p.id, p]));
+  const seen = new Set();
+  let out = plans.filter(p => p.monthly || p.month !== m);
+  const end = p => { if (p.month < m) p.until = shiftMonth(m, -1); else out = out.filter(x => x !== p); };
+  items.forEach(p => {
+    const old = byId[p.id];
+    seen.add(p.id);
+    if (old?.monthly && p.monthly) return Object.assign(old, clean(p));
+    if (old?.monthly) { end(old); if (old.month < m) p.id = newId(); }
+    out.push({ id: p.id || (p.id = newId()), month: m, ...clean(p), monthly: !!p.monthly, until: '' });
+  });
+  out.filter(p => p.monthly && planShows(p, m) && !seen.has(p.id)).forEach(end);
+  return out;
+}
 function plan() {
   const m = ui.planMonth, items = planItems(m);
-  const inc = items.filter(p => p.type === 'income'), exp = items.filter(p => p.type === 'expense');
-  const ti = sum(inc.map(p => p.amount)), te = sum(exp.map(p => p.amount)), left = ti - te;
+  const tot = arr => sum(arr.map(p => p.amount));
+  const of = (type, monthly) => items.filter(p => p.type === type && !!p.monthly === monthly);
+  const ti = tot(items.filter(p => p.type === 'income')), te = tot(items.filter(p => p.type === 'expense')), left = ti - te;
   const pct = ti ? Math.round((te / ti) * 100) : te ? 100 : 0;
-  const prev = prevPlanMonth(m);
-  const row = p => `<div class="plan-row" data-id="${p.id}" data-type="${p.type}">
+  const prev = !items.some(p => !p.monthly) && prevPlanMonth(m);
+  const short = monthName(m).split(' ')[0].toLowerCase();
+  const split = type => `<div class="plan-split sub"><span class="rep">↻ ${money(tot(of(type, true)), { whole: true })}</span> · <span>${short} ${money(tot(of(type, false)), { whole: true })}</span></div>`;
+  const row = p => `<div class="plan-row ${p.monthly ? 'rep' : ''}" data-id="${p.id}" data-type="${p.type}" data-monthly="${p.monthly ? 1 : ''}">
+      <button class="plan-rep" data-planrep="${p.id}" title="${p.monthly ? 'Katru mēnesi (spied, lai būtu tikai šajā mēnesī)' : 'Tikai šajā mēnesī (spied, lai atkārtotos katru mēnesi)'}" aria-pressed="${!!p.monthly}" aria-label="Katru mēnesi">↻</button>
       <input type="text" class="pn bare" value="${esc(p.name)}" placeholder="${p.type === 'income' ? 'Piem. alga' : 'Piem. īre'}" aria-label="Nosaukums">
       <span class="money-in"><input type="number" class="pa bare num" min="0" step="1" inputmode="decimal" value="${p.amount || ''}" placeholder="0" aria-label="Summa eiro"><i>€</i></span>
-      <button class="icon-btn plan-del" data-delplan="${p.id}" title="Dzēst" aria-label="Dzēst">×</button>
+      <button class="icon-btn plan-del" data-delplan="${p.id}" title="${p.monthly ? 'Noņemt no šī un nākamajiem mēnešiem' : 'Dzēst'}" aria-label="Dzēst">×</button>
     </div>`;
-  const list = (type, title, arr, total) => `<div class="card">
-    <div class="row"><h2 style="margin:0">${title}</h2><span class="spacer"></span><b class="num ${type === 'income' ? 'pos' : ''}">${money(total)}</b></div>
-    <div class="plan-list">${arr.map(row).join('') || `<div class="sub plan-empty">${type === 'income' ? 'Nav plānotu ienākumu' : 'Nav plānotu izdevumu'}</div>`}</div>
-    <button class="btn plan-add" data-addplan="${type}">+ ${type === 'income' ? 'Ienākums' : 'Izdevums'}</button>
+  const group = (type, monthly) => {
+    const arr = of(type, monthly);
+    return `<div class="plan-group ${monthly ? 'rep' : ''}">
+      <div class="plan-ghead"><span>${monthly ? '↻ Katru mēnesi' : `Tikai ${short}`}</span><b class="num">${money(tot(arr))}</b></div>
+      ${arr.map(row).join('') || `<div class="sub plan-empty">${monthly ? 'Nav regulāru' : 'Nav vienreizēju'}</div>`}
+      <button class="plan-add" data-addplan="${type}" data-monthly="${monthly ? 1 : ''}">+ Pievienot</button>
+    </div>`;
+  };
+  const list = (type, title, total) => `<div class="card">
+    <div class="row"><h2 style="margin:0">${title}</h2><span class="spacer"></span><b class="num plan-total ${type === 'income' ? 'pos' : ''}">${money(total)}</b></div>
+    ${group(type, true)}${group(type, false)}
   </div>`;
   return `
   <div class="head"><h1>Plāns</h1><div class="month-switch"><button data-act="planPrev" aria-label="Iepriekšējais">‹</button><span>${monthName(m)}</span><button data-act="planNext" aria-label="Nākamais">›</button></div></div>
   <div class="card budget-hero">
     <div class="plan-stats">
-      <div><span class="stat-label">Plānotie ienākumi</span><div class="big num pos">${money(ti, { whole: true })}</div></div>
-      <div><span class="stat-label">Plānotie izdevumi</span><div class="big num">${money(te, { whole: true })}</div></div>
+      <div><span class="stat-label">Plānotie ienākumi</span><div class="big num pos">${money(ti, { whole: true })}</div>${split('income')}</div>
+      <div><span class="stat-label">Plānotie izdevumi</span><div class="big num">${money(te, { whole: true })}</div>${split('expense')}</div>
       <div><span class="stat-label">${left >= 0 ? 'Paliek pāri' : 'Pietrūkst'}</span><div class="big num ${left < 0 ? 'neg' : ''}">${money(Math.abs(left), { whole: true })}</div></div>
     </div>
     <div class="bh-bar"><i style="width:${Math.min(pct, 100)}%;background:${pctColor(pct)}"></i></div>
     <div class="bh-foot sub"><span class="num" style="color:${pctColor(pct)};font-weight:600">${pct}%</span><span>ienākumu aizņem plānotie izdevumi</span>
-      ${!items.length && prev ? `<span class="spacer"></span><button class="btn" data-act="planCopy">Kopēt no ${monthName(prev).toLowerCase()}</button>` : ''}</div>
+      ${prev ? `<span class="spacer"></span><button class="btn" data-act="planCopy">Kopēt vienreizējos no ${monthName(prev).toLowerCase()}</button>` : ''}</div>
   </div>
-  <div class="plan-cols" id="planTable">${list('income', 'Ienākumi', inc, ti)}${list('expense', 'Izdevumi', exp, te)}</div>
-  <div class="sub" style="margin:4px 4px 0">Plāns ir tikai tavam ieskatam: tas nav saistīts ar īstajiem darījumiem un budžetu. Izmaiņas saglabājas automātiski.</div>`;
+  <div class="plan-cols" id="planTable">${list('income', 'Ienākumi', ti)}${list('expense', 'Izdevumi', te)}</div>
+  <div class="sub" style="margin:4px 4px 0">Ar ↻ atzīmētie atkārtojas katru mēnesi, sākot no mēneša, kurā tos pievienoji. To summas maiņa attiecas uz visiem mēnešiem, dzēšana – uz šo un nākamajiem. Plāns nav saistīts ar īstajiem darījumiem un budžetu.</div>`;
 }
-const collectPlan = () => $$('#planTable [data-id]').map(r => ({ id: r.dataset.id, type: r.dataset.type, name: $('.pn', r).value, amount: $('.pa', r).value }));
+const collectPlan = () => $$('#planTable [data-id]').map(r => ({ id: r.dataset.id, type: r.dataset.type, monthly: !!r.dataset.monthly, name: $('.pn', r).value, amount: $('.pa', r).value }));
 const savePlan = (items, msg) => { if ($('#planTable')) return mutate('PUT', '/api/plans', { month: ui.planMonth, items }, msg); };
 
 // ---------- Emoji picker ----------
@@ -1141,7 +1170,7 @@ function settings() {
 
 // ---------- Events ----------
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-act],[data-go],[data-tx],[data-close],[data-del],[data-delcat],[data-delpos],[data-delplan],[data-addplan],[data-metal],[data-emoji],[data-bankpick],[data-bankrenew],[data-bankdel]');
+  const el = e.target.closest('[data-act],[data-go],[data-tx],[data-close],[data-del],[data-delcat],[data-delpos],[data-delplan],[data-addplan],[data-planrep],[data-metal],[data-emoji],[data-bankpick],[data-bankrenew],[data-bankdel]');
   if (!el) return;
   if (el.dataset.go) return go(el.dataset.go);
   if (el.dataset.tx) return txForm(S.transactions.find(t => t.id === el.dataset.tx));
@@ -1169,9 +1198,13 @@ document.addEventListener('click', async e => {
     if (!confirmInline(el)) return;
     return savePlan(collectPlan().filter(p => p.id !== el.dataset.delplan));
   }
+  if (el.dataset.planrep) {
+    const items = collectPlan().map(p => (p.id === el.dataset.planrep ? { ...p, monthly: !p.monthly } : p));
+    return savePlan(items, items.find(p => p.id === el.dataset.planrep)?.monthly ? 'Atkārtosies katru mēnesi' : 'Tikai šajā mēnesī');
+  }
   if (el.dataset.addplan) {
     const id = newId();
-    savePlan([...collectPlan(), { id, type: el.dataset.addplan, name: '', amount: 0 }]);
+    savePlan([...collectPlan(), { id, type: el.dataset.addplan, monthly: !!el.dataset.monthly, name: '', amount: 0 }]);
     return setTimeout(() => $(`#planTable [data-id="${id}"] .pn`)?.focus(), 0);
   }
   if (el.dataset.metal) {
@@ -1185,7 +1218,7 @@ document.addEventListener('click', async e => {
     case 'planNext': ui.planMonth = shiftMonth(ui.planMonth, 1); return render();
     case 'planCopy': {
       const prev = prevPlanMonth(ui.planMonth);
-      return savePlan(planItems(prev).map(p => ({ type: p.type, name: p.name, amount: p.amount })), `Nokopēts no ${monthName(prev).toLowerCase()}`);
+      return savePlan([...collectPlan(), ...planItems(prev).filter(p => !p.monthly).map(p => ({ type: p.type, name: p.name, amount: p.amount }))], `Nokopēts no ${monthName(prev).toLowerCase()}`);
     }
     case 'txMonth': ui.txMonth = el.dataset.v; return render();
     case 'txType': ui.txType = el.dataset.v; return render();
