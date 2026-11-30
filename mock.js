@@ -33,6 +33,11 @@ window.MockAPI = (() => {
       tx(`${m1}-04`, 'Lidl', 71.3, 'Pārtika'),
       tx(`${m1}-06`, 'Īre', 450, 'Mājoklis un komunālie'),
     ],
+    plans: [
+      { id: 'pl1', month: m0, type: 'income', name: 'Alga', amount: 2400 },
+      { id: 'pl2', month: m0, type: 'expense', name: 'Īre', amount: 450 },
+      { id: 'pl3', month: m0, type: 'expense', name: 'Pārtika', amount: 400 },
+    ],
     savings: {
       assetTypes: ['Nauda', 'Krājkonts', 'Akcijas / ETF', 'P2P aizdevumi', 'Kripto', 'Dārgmetāli', 'Cits'],
       positions: [
@@ -73,6 +78,10 @@ window.MockAPI = (() => {
     if (key === 'PUT savings' && id === 'snapshot') {
       const v = {}; for (const [k, x] of Object.entries(body.values)) if (x !== '' && x != null) v[k] = round(x);
       state.savings.snapshots[body.month] = v; return {};
+    }
+    if (key === 'PUT plans') {
+      state.plans = state.plans.filter(p => p.month !== body.month).concat(body.items.map(p => ({ ...p, id: p.id || uid(), month: body.month, amount: Math.max(0, round(p.amount)) })));
+      return {};
     }
     if (key === 'PUT settings') { Object.assign(state.settings, body); return {}; }
     if (key === 'GET apps-script') return { script: '// Priekšskatījums: skripts pieejams lietotnē' };

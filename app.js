@@ -9,6 +9,7 @@ const ui = {
   view: location.hash.slice(1) || 'overview',
   month: new Date().toISOString().slice(0, 7),
   search: '', filterCat: '', filterAcc: '', txMonth: 'month', txType: '',
+  planMonth: new Date().toISOString().slice(0, 7),
 };
 
 // ---------- API ----------
@@ -42,6 +43,7 @@ const ROUTES = [
   ['PUT', /^\/api\/budget$/, 'budget'],
   ['PUT', /^\/api\/savings\/positions$/, 'positions'],
   ['PUT', /^\/api\/savings\/snapshot$/, 'snapshot'],
+  ['PUT', /^\/api\/plans$/, 'plans'],
   ['PUT', /^\/api\/settings$/, 'settings'],
   ['POST', /^\/api\/voice$/, 'voice'],
 ];
@@ -122,7 +124,7 @@ async function callFor(method, url, body) {
 // Comparable form of the state: what is shown on screen, independent of key order.
 const stableStr = v => (v && typeof v === 'object' ? (Array.isArray(v) ? '[' + v.map(stableStr).join(',') + ']'
   : '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + stableStr(v[k])).join(',') + '}') : JSON.stringify(v ?? null));
-const stateKey = s => stableStr([s.settings, s.categories, s.savings, [...s.transactions].sort((a, b) => (a.id < b.id ? -1 : 1))
+const stateKey = s => stableStr([s.settings, s.categories, s.savings, s.plans || [], [...s.transactions].sort((a, b) => (a.id < b.id ? -1 : 1))
   .map(t => [t.id, t.date, t.description, t.amount, t.type, t.categoryId || null, t.source || ''])]);
 
 // Local copy of the server's changes (apps-script/Api.gs), so the screen updates without waiting.
@@ -168,6 +170,10 @@ function applyLocal(st, method, url, b = {}) {
       st.savings.positions = (b.positions || []).map(p => ({ id: p.id || (p.id = newId()), name: String(p.name || 'Pozīcija').slice(0, 80),
         assetType: String(p.assetType || 'Cits').slice(0, 40), place: String(p.place || '').slice(0, 80) }));
       if (Array.isArray(b.assetTypes)) st.savings.assetTypes = b.assetTypes.map(String).filter(Boolean);
+      return st;
+    case 'PUT plans':
+      st.plans = (st.plans || []).filter(p => p.month !== b.month).concat((b.items || []).map(p => ({ id: p.id || (p.id = newId()), month: b.month,
+        type: p.type === 'income' ? 'income' : 'expense', name: String(p.name || '').trim().slice(0, 80), amount: Math.max(0, round2(p.amount)) })));
       return st;
     case 'PUT savings/snapshot': {
       const values = {};
@@ -258,14 +264,14 @@ $('#scrim').addEventListener('click', closeMenu);
 let swipeX = null;
 $('.sidebar').addEventListener('touchstart', e => (swipeX = e.touches[0].clientX), { passive: true });
 $('.sidebar').addEventListener('touchend', e => { if (swipeX != null && e.changedTouches[0].clientX - swipeX < -50) closeMenu(); swipeX = null; });
-const VIEW_TITLES = { overview: 'Pārskats', transactions: 'Darījumi', budget: 'Budžets', savings: 'Uzkrājumi', settings: 'Iestatījumi' };
+const VIEW_TITLES = { overview: 'Pārskats', transactions: 'Darījumi', budget: 'Budžets', plan: 'Plāns', savings: 'Uzkrājumi', settings: 'Iestatījumi' };
 $('#nav').addEventListener('click', e => { const a = e.target.closest('a'); if (a) go(a.dataset.view); });
 window.addEventListener('hashchange', () => { const v = location.hash.slice(1); if (v && v !== ui.view) { ui.view = v; render(); } });
 
 function render() {
   if (!S) return;
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.view === ui.view));
-  const views = { overview, transactions, budget, savings, settings };
+  const views = { overview, transactions, budget, plan, savings, settings };
   const focus = focusKey();
   $('#view').innerHTML = (views[ui.view] || overview)();
   restoreFocus(focus);
@@ -758,6 +764,43 @@ const saveBudget = (extra = {}) => {
   return mutate('PUT', '/api/budget', { totalLimit: $('#totalLimit').value, categories: collectCats(), ...extra });
 };
 
+// ---------- Plan (planned income / spending per month, not linked to real transactions) ----------
+const planItems = m => (S.plans || []).filter(p => p.month === m);
+const prevPlanMonth = m => [...new Set((S.plans || []).map(p => p.month))].filter(k => k < m).sort().pop();
+function plan() {
+  const m = ui.planMonth, items = planItems(m);
+  const inc = items.filter(p => p.type === 'income'), exp = items.filter(p => p.type === 'expense');
+  const ti = sum(inc.map(p => p.amount)), te = sum(exp.map(p => p.amount)), left = ti - te;
+  const pct = ti ? Math.round((te / ti) * 100) : te ? 100 : 0;
+  const prev = prevPlanMonth(m);
+  const row = p => `<div class="plan-row" data-id="${p.id}" data-type="${p.type}">
+      <input type="text" class="pn bare" value="${esc(p.name)}" placeholder="${p.type === 'income' ? 'Piem. alga' : 'Piem. īre'}" aria-label="Nosaukums">
+      <span class="money-in"><input type="number" class="pa bare num" min="0" step="1" inputmode="decimal" value="${p.amount || ''}" placeholder="0" aria-label="Summa eiro"><i>€</i></span>
+      <button class="icon-btn plan-del" data-delplan="${p.id}" title="Dzēst" aria-label="Dzēst">×</button>
+    </div>`;
+  const list = (type, title, arr, total) => `<div class="card">
+    <div class="row"><h2 style="margin:0">${title}</h2><span class="spacer"></span><b class="num ${type === 'income' ? 'pos' : ''}">${money(total)}</b></div>
+    <div class="plan-list">${arr.map(row).join('') || `<div class="sub plan-empty">${type === 'income' ? 'Nav plānotu ienākumu' : 'Nav plānotu izdevumu'}</div>`}</div>
+    <button class="btn plan-add" data-addplan="${type}">+ ${type === 'income' ? 'Ienākums' : 'Izdevums'}</button>
+  </div>`;
+  return `
+  <div class="head"><h1>Plāns</h1><div class="month-switch"><button data-act="planPrev" aria-label="Iepriekšējais">‹</button><span>${monthName(m)}</span><button data-act="planNext" aria-label="Nākamais">›</button></div></div>
+  <div class="card budget-hero">
+    <div class="plan-stats">
+      <div><span class="stat-label">Plānotie ienākumi</span><div class="big num pos">${money(ti, { whole: true })}</div></div>
+      <div><span class="stat-label">Plānotie izdevumi</span><div class="big num">${money(te, { whole: true })}</div></div>
+      <div><span class="stat-label">${left >= 0 ? 'Paliek pāri' : 'Pietrūkst'}</span><div class="big num ${left < 0 ? 'neg' : ''}">${money(Math.abs(left), { whole: true })}</div></div>
+    </div>
+    <div class="bh-bar"><i style="width:${Math.min(pct, 100)}%;background:${pctColor(pct)}"></i></div>
+    <div class="bh-foot sub"><span class="num" style="color:${pctColor(pct)};font-weight:600">${pct}%</span><span>ienākumu aizņem plānotie izdevumi</span>
+      ${!items.length && prev ? `<span class="spacer"></span><button class="btn" data-act="planCopy">Kopēt no ${monthName(prev).toLowerCase()}</button>` : ''}</div>
+  </div>
+  <div class="plan-cols" id="planTable">${list('income', 'Ienākumi', inc, ti)}${list('expense', 'Izdevumi', exp, te)}</div>
+  <div class="sub" style="margin:4px 4px 0">Plāns ir tikai tavam ieskatam: tas nav saistīts ar īstajiem darījumiem un budžetu. Izmaiņas saglabājas automātiski.</div>`;
+}
+const collectPlan = () => $$('#planTable [data-id]').map(r => ({ id: r.dataset.id, type: r.dataset.type, name: $('.pn', r).value, amount: $('.pa', r).value }));
+const savePlan = (items, msg) => { if ($('#planTable')) return mutate('PUT', '/api/plans', { month: ui.planMonth, items }, msg); };
+
 // ---------- Emoji picker ----------
 const EMOJI_SETS = {
   'Bieži': '🛒🍎🥖🥩🧀🍷🍺☕️🍔🍕🍣🍜🥗🍰🍽️🚗🚕🚌🚆🚲🛴⛽️🅿️✈️🏠🏡💡💧🔥📶🛋️🧹🛠️🛍️👕👟👜💄💊🏥🦷💪🧘🎬🎮🎵🎟️📚🎓💻📱🎧🎁🎉🐶🐱👶💇✂️🧾💳🏦💰💵💶📈📉🪙🏷️📦❤️⭐️',
@@ -1027,6 +1070,13 @@ async function bankSync(auto) {
   } catch (e) { if (!auto) toast(e.message); }
 }
 window.addEventListener('focus', () => { if (ui.bankWait && S) bankSync(true); });
+// A phone (home-screen app) resumes the page instead of reloading it: fetch fresh data and bank transactions on return.
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (!S || PREVIEW || saving || !hiddenAt || Date.now() - hiddenAt < 60000) return;
+  refresh().then(() => bankSync(true)).catch(() => {});
+});
 
 // ---------- Settings ----------
 let INFO = null;
@@ -1091,7 +1141,7 @@ function settings() {
 
 // ---------- Events ----------
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-act],[data-go],[data-tx],[data-close],[data-del],[data-delcat],[data-delpos],[data-metal],[data-emoji],[data-bankpick],[data-bankrenew],[data-bankdel]');
+  const el = e.target.closest('[data-act],[data-go],[data-tx],[data-close],[data-del],[data-delcat],[data-delpos],[data-delplan],[data-addplan],[data-metal],[data-emoji],[data-bankpick],[data-bankrenew],[data-bankdel]');
   if (!el) return;
   if (el.dataset.go) return go(el.dataset.go);
   if (el.dataset.tx) return txForm(S.transactions.find(t => t.id === el.dataset.tx));
@@ -1115,6 +1165,15 @@ document.addEventListener('click', async e => {
     if (!confirmInline(el)) return;
     return mutate('PUT', '/api/savings/positions', { positions: collectPositions().filter(p => p.id !== el.dataset.delpos) }, 'Pozīcija dzēsta');
   }
+  if (el.dataset.delplan) {
+    if (!confirmInline(el)) return;
+    return savePlan(collectPlan().filter(p => p.id !== el.dataset.delplan));
+  }
+  if (el.dataset.addplan) {
+    const id = newId();
+    savePlan([...collectPlan(), { id, type: el.dataset.addplan, name: '', amount: 0 }]);
+    return setTimeout(() => $(`#planTable [data-id="${id}"] .pn`)?.focus(), 0);
+  }
   if (el.dataset.metal) {
     const x = METAL[el.dataset.metal];
     return mutate('PUT', '/api/savings/snapshot', { month: ui.month, values: { ...collectValues(), [el.dataset.metal]: x.value } }, `Zelts pēc šodienas cenas: ${money(x.perGram)}/g`);
@@ -1122,6 +1181,12 @@ document.addEventListener('click', async e => {
   switch (el.dataset.act) {
     case 'prevMonth': ui.month = shiftMonth(ui.month, -1); return render();
     case 'nextMonth': ui.month = shiftMonth(ui.month, 1); return render();
+    case 'planPrev': ui.planMonth = shiftMonth(ui.planMonth, -1); return render();
+    case 'planNext': ui.planMonth = shiftMonth(ui.planMonth, 1); return render();
+    case 'planCopy': {
+      const prev = prevPlanMonth(ui.planMonth);
+      return savePlan(planItems(prev).map(p => ({ type: p.type, name: p.name, amount: p.amount })), `Nokopēts no ${monthName(prev).toLowerCase()}`);
+    }
     case 'txMonth': ui.txMonth = el.dataset.v; return render();
     case 'txType': ui.txType = el.dataset.v; return render();
     case 'theme':
@@ -1180,6 +1245,7 @@ document.addEventListener('change', e => {
   if (t.id === 'filterAcc') { ui.filterAcc = t.value; return render(); }
   if (t.matches('.acc-label, .acc-skip')) return saveAccount(t.closest('.bank-acc'));
   if (t.closest('#catTable') || t.id === 'totalLimit') return saveBudget();
+  if (t.closest('#planTable')) return savePlan(collectPlan());
   if (t.closest('#posTable')) {
     if (t.classList.contains('pv')) return mutate('PUT', '/api/savings/snapshot', { month: ui.month, values: collectValues() });
     return mutate('PUT', '/api/savings/positions', { positions: collectPositions() });

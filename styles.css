@@ -267,6 +267,18 @@ textarea:focus { border-color: var(--accent); background: var(--card); }
 .cat-del { opacity: 0; transition: opacity .15s; }
 .cat-item:hover .cat-del, .cat-del:focus-visible { opacity: 1; }
 
+/* Plan */
+.plan-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.plan-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; margin: 16px 0; }
+.plan-cols > .card { margin: 0; }
+.plan-list { margin: 8px 0 12px; }
+.plan-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 24px; gap: 10px; align-items: center; padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.plan-row .pn { font-size: 15px; font-weight: 500; min-width: 0; }
+.plan-row .pa { width: 92px; text-align: right; font-weight: 600; background: var(--fill); margin: 0; padding: 6px 10px; }
+.plan-empty { padding: 14px 4px; }
+.plan-del { opacity: 0; transition: opacity .15s; }
+.plan-row:hover .plan-del, .plan-del:focus-visible { opacity: 1; }
+
 /* Transactions: all / expenses / income / transfers */
 .type-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin: 14px 0; }
 .type-tabs button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 16px; border-radius: 14px;
@@ -429,6 +441,9 @@ input.bare:focus, select.bare:focus { background: var(--card); border-color: var
   .cat-icon { grid-area: icon; align-self: start; } .cat-body { grid-area: body; } .cat-del { grid-area: del; opacity: 1; }
   .cat-limit { grid-area: limit; flex-direction: row; align-items: center; justify-content: flex-end; gap: 8px; }
   .bh-limit { align-items: flex-start; }
+  .plan-cols { grid-template-columns: 1fr; gap: 12px; }
+  .plan-stats { gap: 10px; } .plan-stats .big { font-size: 20px; }
+  .plan-del { opacity: 1; }
   #catTable tr { grid-template-columns: auto 1fr 1fr auto; grid-template-areas: "emo name name del" "lim lim spent pct"; }
   #catTable td:nth-child(1) { grid-area: emo; } #catTable td:nth-child(2) { grid-area: name; }
   #catTable td:nth-child(3) { grid-area: lim; display: flex; align-items: center; gap: 8px; }
